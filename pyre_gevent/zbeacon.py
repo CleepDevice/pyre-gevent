@@ -51,6 +51,8 @@ _TRANSIENT_SEND_ERRNOS = {
     errno.ENETRESET,
     errno.EHOSTDOWN if hasattr(errno, "EHOSTDOWN") else -1,
 }
+# Avoid flooding logs when the network stays unreachable (beacon interval ~1s).
+_SEND_WARN_INTERVAL = 60.0
 
 AF_INET = 2
 AF_PACKET = 17  # Linux link-layer (MAC) family in zhelper.get_ifaddrs()
@@ -92,6 +94,8 @@ class ZBeacon(object):
         self.verbose = False  #  Verbose logging enabled?
         self.hostname = ""  #  Saved host name
         self.udp_ready = False  # True only after successful UDP bind
+        self._last_send_warn_at = 0.0
+        self._send_warn_suppressed = 0
 
         self.address = None
         self.mac = None
@@ -575,6 +579,20 @@ class ZBeacon(object):
             self.pipe.send_unicode(peername, zmq.SNDMORE)
             self.pipe.send(frame)
 
+    def _log_send_warning(self, message, *args):
+        """Rate-limit send failure warnings (retry stays every interval)."""
+        now = time.monotonic()
+        last = getattr(self, "_last_send_warn_at", 0.0)
+        suppressed = getattr(self, "_send_warn_suppressed", 0)
+        if last and (now - last) < _SEND_WARN_INTERVAL:
+            self._send_warn_suppressed = suppressed + 1
+            return
+        if suppressed:
+            message = "%s (%s similar warnings suppressed)" % (message, suppressed)
+        logger.warning(message, *args)
+        self._last_send_warn_at = now
+        self._send_warn_suppressed = 0
+
     def send_beacon(self):
         if not self.udp_ready or not self.transmit:
             return
@@ -582,6 +600,9 @@ class ZBeacon(object):
             self.udpsock.sendto(
                 self.transmit, (str(self.broadcast_address), self.port_nbr)
             )
+            # Recovered: allow the next failure to log immediately.
+            self._last_send_warn_at = 0.0
+            self._send_warn_suppressed = 0
 
         except OSError as e:
             # Network may be temporarily down or interface may be changing.
@@ -589,18 +610,20 @@ class ZBeacon(object):
             # terminating here leaves upper layers with a silent "zombie" node
             # that no longer advertises on the LAN.
             if e.errno in _TRANSIENT_SEND_ERRNOS:
-                logger.warning(
+                self._log_send_warning(
                     "Beacon send deferred (transient errno=%s): %s", e.errno, e
                 )
             else:
-                logger.warning(
+                self._log_send_warning(
                     "Beacon send failed (errno=%s), keeping beacon alive: %s",
                     e.errno,
                     e,
                 )
 
         except socket.error as e:
-            logger.warning("Beacon send failed, keeping beacon alive: %s", e)
+            self._log_send_warning(
+                "Beacon send failed, keeping beacon alive: %s", e
+            )
 
     def run(self):
         # Signal actor successfully initialized

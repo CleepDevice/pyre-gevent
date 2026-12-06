@@ -5,7 +5,7 @@ except ImportError:
 
 setup(
     name="pyre-gevent",
-    version="1.0.1",
+    version="1.0.2",
     description="Python ZRE implementation (green version)",
     author="Arnaud Loonstra",
     author_email="arnaud@sphaero.org",

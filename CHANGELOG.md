@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2] - 2026-12-06
+
+### Fixed
+- Rate-limit UDP beacon send failure warnings to once per 60s (with suppressed
+  count) so persistent `ENETUNREACH` / `ENETDOWN` no longer floods device logs
+  every beacon interval; retries are unchanged
+
 ## [1.0.1] - 2026-11-03
 
 Peer lifecycle hardening aligned with Cleep Desktop pyre-ts (false offline /
